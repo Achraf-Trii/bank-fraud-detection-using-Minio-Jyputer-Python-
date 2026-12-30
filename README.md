@@ -8,7 +8,7 @@ Le projet consiste à développer un pipeline de données en cinq étapes : gén
 
 # FraudGuard — Détection intelligente de fraude bancaire 
 
-Projet académique complet, version améliorée du pipeline fourni. Il simule un environnement d'analyse bancaire, de la génération des transactions jusqu'au suivi des alertes. **Il ne traite aucune donnée bancaire réelle et ne décide d'aucun blocage automatique.**
+Ce Projet *simule* un environnement d'analyse bancaire, de la génération des transactions jusqu'au suivi des alertes. **Il ne traite aucune donnée bancaire réelle et ne décide d'aucun blocage automatique.**
 
 ## 1. Architecture
 
