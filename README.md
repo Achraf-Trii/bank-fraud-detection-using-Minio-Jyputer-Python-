@@ -1,5 +1,4 @@
-# bank-fraud-detection-using-Minio-Jyputer-Python-
-Le projet consiste à développer un pipeline de données en cinq étapes : génération avec Jupyter, ingestion via MinIO, traitement avec Hive, transformation selon les couches Bronze, Silver et Gold, puis stockage MinIO et PostgreSQL. Cette architecture garantit une gestion organisée et efficace des données, de leur création jusqu'à leur exploitation.
+
 
 
 
