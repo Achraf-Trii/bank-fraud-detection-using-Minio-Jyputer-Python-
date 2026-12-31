@@ -1,236 +1,349 @@
+# FraudGuard — Big Data & AI
 
+**An end-to-end banking fraud detection and analytics platform built with Python, Apache Spark, machine learning, a Medallion data lake, and Power BI.**
 
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![Spark](https://img.shields.io/badge/Apache%20Spark-3.5.5-E25A1C?logo=apachespark&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+![Power BI](https://img.shields.io/badge/Power%20BI-PBIP-F2C811?logo=powerbi&logoColor=black)
+![License](https://img.shields.io/badge/License-MIT%20(proposed)-green)
+![Data](https://img.shields.io/badge/Data-Synthetic-lightgrey)
 
+FraudGuard simulates banking transactions, cleans and transforms them, identifies suspicious behavior using rules and supervised learning, and exposes the results to analysts through SQL, REST APIs, Streamlit and Power BI.
 
+> Academic and portfolio project. All data is synthetic. An alert is a case for investigation, not a confirmed fraud. The system is not validated for live banking decisions.
 
----
+![FraudGuard Power BI overview](docs/screenshots/01-overview.webp)
 
-# FraudGuard — Détection intelligente de fraude bancaire 
+## Contents
 
-Ce Projet *simule* un environnement d'analyse bancaire, de la génération des transactions jusqu'au suivi des alertes. **Il ne traite aucune donnée bancaire réelle et ne décide d'aucun blocage automatique.**
+- [Key features](#key-features)
+- [Architecture](#architecture)
+- [Reference results](#reference-results)
+- [Power BI dashboard](#power-bi-dashboard)
+- [Quick start with Docker](#quick-start-with-docker)
+- [Run without Docker](#run-without-docker)
+- [REST API and SQL](#rest-api-and-sql)
+- [Repository structure](#repository-structure)
+- [Testing and validation](#testing-and-validation)
+- [Limitations and roadmap](#limitations-and-roadmap)
+- [License](#license)
 
-## 1. Architecture
+## Key features
 
-```text
-                 Générateur Python (NumPy)
-                         |
-                   BRONZE — CSV brut
-                         |
-                Spark / Pandas (ETL)
-                         |
-                  SILVER — Parquet
-                         |
-              Règles + ML (scikit-learn)
-                         |
-       GOLD — Transactions, alertes, KPI et évaluation
-          |                |                    |
-        MinIO         PostgreSQL       fichiers Parquet/CSV
-     Data Lake         SQL / BI            |          |
-          |                |            Streamlit   FastAPI
-      Console          Power BI            |          |
-                                      Dashboard     Swagger
+- Synthetic transaction generation, including injected invalid rows and duplicates to exercise data-quality checks.
+- Bronze, Silver and Gold layers with CSV and Parquet storage; Apache Spark ETL, with a lightweight pandas alternative.
+- Three fraud detection strategies: business rules, a histogram gradient boosting classifier (scikit-learn), and a hybrid risk score.
+- Chronological training, validation and test splits; threshold selected on validation rather than test data.
+- Risk levels and human-readable alert reasons; critically flagged cases can be prioritized for review.
+- Versioned MinIO run archives and a PostgreSQL analytics warehouse refreshed by the pipeline.
+- Streamlit operational dashboard, FastAPI endpoints and a four-page editable Power BI report.
+- Docker Compose orchestration, Jupyter notebook, SQL examples and regression tests.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    G["Synthetic transaction generator"] --> B["BRONZE · raw CSV"]
+    B --> ETL["Spark / pandas · clean, validate, deduplicate"]
+    ETL --> S["SILVER · validated Parquet"]
+    S --> ML["Feature engineering · rules + scikit-learn"]
+    ML --> GO["GOLD · scored transactions, alerts, evaluation, KPIs"]
+    B --> LAKE["MinIO · versioned S3-compatible archives"]
+    S --> LAKE
+    GO --> LAKE
+    GO --> DB["PostgreSQL · analytic tables and views"]
+    DB --> BI["Power BI · interactive reports"]
+    GO --> WEB["Streamlit · dashboard"]
+    GO --> API["FastAPI · REST API"]
 ```
 
-| Outil | Rôle |
+The pipeline stages its files locally before publishing each run to MinIO. PostgreSQL contains the latest Gold data, while MinIO retains separate run prefixes under `fraud-lake/runs/<run_id>/`. The API and Streamlit read local Gold files; Power BI imports PostgreSQL data. This is a **batch** architecture, not a streaming or distributed production deployment.
+
+| Component | Technology | Responsibility |
+|---|---|---|
+| Generation | Python / NumPy | Create repeatable fictitious bank transactions |
+| Processing | PySpark / pandas | Data quality, transformation and Parquet output |
+| Detection | scikit-learn | Train and evaluate classification; combine with rules |
+| Data lake | MinIO | Retain Bronze, Silver and Gold run artifacts |
+| Data warehouse | PostgreSQL | Queryable transactions, daily KPIs, model evaluation |
+| Service | FastAPI | Retrieve health, KPIs and paginated alerts |
+| Dashboards | Streamlit / Power BI | Risk monitoring, comparison and investigation |
+| Local infrastructure | Docker Compose | Build and coordinate services |
+| Exploration | JupyterLab | Inspect each stage interactively |
+
+## Reference results
+
+### Data quality and alert volume
+
+| Indicator | Reference run |
+|---|---:|
+| Raw Bronze rows | 100,700 |
+| Invalid rows removed | 200 |
+| Duplicate rows removed | 500 |
+| Clean Silver transactions | 100,000 |
+| Simulated positive fraud labels | 4,869 |
+| Flagged transactions | 4,114 |
+| Alert rate | 4.114% |
+| Critical alerts | 3,069 |
+| High-risk alerts | 1,045 |
+| Flagged transaction amount | ~€12.90M |
+
+Flagged volume and amount are not confirmed losses or prevented losses. Alert totals are across the scored dataset, while the following model evaluation uses only the held-out test period.
+
+### Model comparison
+
+Chronological split: **60,000 training**, **20,000 validation**, **20,000 test** transactions; reference ML threshold: **0.35**. The test set includes 978 synthetic fraud labels.
+
+| Strategy | Precision | Recall | F1 | ROC-AUC | False positives | False negatives |
+|---|---:|---:|---:|---:|---:|---:|
+| Business rules | 38.97% | 71.88% | 50.54% | 0.836 | 1,101 | 275 |
+| Machine learning | **77.23%** | 57.57% | **65.96%** | **0.950** | **166** | 415 |
+| Hybrid | 72.70% | 59.92% | 65.70% | 0.948 | 220 | 392 |
+
+Rules recover more simulated fraud cases but create more false positives. The ML strategy achieves the highest precision and F1 on this synthetic test; the hybrid increases recall compared with ML at the cost of additional false positives. ROC-AUC measures ranking quality, not the percentage of frauds detected.
+
+See the original [benchmark exports](docs/results/) for exact values. The user's Spark run reproduced the clean count, alert count, and rounded metrics. Dependency changes may affect reproduction. No real-world performance claim is made.
+
+## Power BI dashboard
+
+The four screenshots below are from the user's actual Power BI Desktop report. The project includes the editable [PBIP report and semantic model](powerbi/), not a binary PBIX or imported dataset cache.
+
+| Page | Purpose |
 |---|---|
-| Python, NumPy | Génération reproductible de 100 000 transactions valides + anomalies qualité |
-| Apache Spark | Nettoyage Bronze → Silver via PySpark ; mode Pandas disponible |
-| MinIO | Data Lake : archivage par exécution des trois couches |
-| scikit-learn | Modèle supervisé HistGradientBoosting + quatre règles métier |
-| PostgreSQL | Tables analytiques et vues SQL, connectables à Power BI |
-| Power BI Desktop | Rapport décisionnel à créer à partir des exports ou de PostgreSQL |
-| Streamlit | Dashboard web interactif, filtres, alertes, comparaison IA |
-| FastAPI | API REST locale avec Swagger et pagination |
-| Jupyter | Exploration pédagogique par étapes |
-| Docker Compose | Déploiement de l'infrastructure |
+| 01 — Overview | Volume, alert rate, flagged amount, trends and filters |
+| 02 — Alert analysis | Severity, alert reasons, transaction types and channels |
+| 03 — AI performance | Precision, recall, F1, ROC-AUC and classification errors |
+| 04 — Investigation | Ranked transaction-level review queue |
 
-**Choix de simplification :** un seul pipeline et des fonctions réutilisables, sans recopier le code dans les notebooks. Le faux serveur Hive du projet initial (conteneur Spark en attente) a été remplacé par un vrai entrepôt analytique PostgreSQL. Spark traite le volume local monté ; MinIO archive les sorties en S3-compatible via le SDK Python, sans gestion manuelle de JAR Hadoop. Ce n'est pas un cluster distribué multi-machine ni une architecture temps réel : c'est un pipeline batch local, extensible.
+### 02 — Alert analysis
+![Alert analysis](docs/screenshots/02-alert-analysis.webp)
 
-## 2. Arborescence
+### 03 — AI performance
+![AI performance](docs/screenshots/03-ai-performance.webp)
 
-```text
-FraudGuard_BigData/
-├── generate_data.py       # Production des données synthétiques
-├── clean_data.py          # Nettoyage Pandas ou Spark
-├── fraud_detection.py     # Règles, ML, évaluation et Gold
-├── publish_data.py        # MinIO + PostgreSQL
-├── run_pipeline.py        # Point d'entrée unique
-├── dashboard.py           # Dashboard web
-├── api.py                 # API REST
-├── Dockerfile
-├── docker-compose.yml
-├── requirements.txt
-├── requirements-docker.txt
-├── .env.example
-├── notebooks/
-│   └── 01_pipeline_fraudguard.ipynb
-├── powerbi/
-│   ├── README.md          # Guide pas-à-pas
-│   ├── mesures.dax
-│   └── theme.json
-├── sql/
-│   ├── schema.sql
-│   └── analyses.sql
-├── tests/
-│   └── test_pipeline.py
-└── data/                  # Données de démonstration déjà produites
-    ├── bronze/
-    ├── silver/
-    └── gold/
-```
+The original capture shows an empty detail table on this page. In this pack, its bindings were changed to the evaluation table's original columns. Charts were preserved. The revised visual still needs a Windows Desktop verification.
 
-## 3. Démarrage rapide sur Windows (CMD)
+### 04 — Investigation
+![Investigation](docs/screenshots/04-investigation.webp)
 
-Décompresser l'archive et se placer dans le dossier FraudGuard_BigData. Python 3.11 recommandé, environ 8 Go de RAM pour le mode léger, 16 Go conseillés pour Docker et Spark. Les installations nécessitent un accès Internet.
+### Connect the report
 
-### A. Voir le résultat immédiatement (sans Docker)
+1. Complete the Docker quick start and wait for PostgreSQL publication to finish.
+2. Open `powerbi/FraudGuard.pbip` in Power BI Desktop on Windows.
+3. If necessary, enable PBIP and enhanced PBIR in Options > Preview features and restart Desktop.
+4. Select **Home > Refresh**; choose database authentication with the following settings:
 
-```bat
-python -m venv .venv
-.venv\Scripts\activate
-python -m pip install -r requirements.txt
-streamlit run dashboard.py
-```
+   | Setting | Value |
+   |---|---|
+   | Server | `localhost:5433` |
+   | Database | `fraudguard` |
+   | Username | `POSTGRES_USER` from your private `.env` |
+   | Password | `POSTGRES_PASSWORD` from your private `.env` |
 
-Ouvrir http://localhost:8501. Les fichiers Gold inclus sont déjà produits à partir de 100 000 transactions. Pour les visualiser dans Power BI sans rien installer d'autre côté pipeline : suivre `powerbi/README.md`.
+5. Validate the four pages and their filters. If you need a standalone binary report, choose **File > Save as > Power BI Desktop (*.pbix)**. Do not commit the imported binary if it contains sensitive data.
 
-### B. Reproduire les résultats et tester
+The report includes date relationships, a separate model-evaluation table, DAX measures and a consistent theme. See [Power BI instructions](powerbi/README.md).
 
-```bat
-python run_pipeline.py --transactions 100000 --engine pandas
-python -m unittest discover -s tests -v
-```
+## Quick start with Docker
 
-Pour consulter l'API, dans un deuxième CMD (en activant le même environnement virtuel) :
+**Prerequisites:** Docker Desktop or Docker Engine with Compose v2, a running Docker daemon, available local ports and sufficient RAM/disk for Python and Spark. Power BI Desktop is optional.
 
-```bat
-uvicorn api:app --host 127.0.0.1 --port 8000
-```
+Extract the ZIP, then open a terminal inside the `FraudGuard-BigData-AI` directory (where `docker-compose.yml` is located).
 
-Ouvrir http://localhost:8000/docs puis tester `GET /alerts`, `GET /kpis`, `GET /health`.
+### 1. Configure private credentials
 
-### C. Infrastructure Full Big Data (Docker Desktop)
+Windows CMD:
 
-Ouvrir Docker Desktop, attendre le moteur Linux. Depuis CMD dans le projet :
-
-```bat
-docker compose version
+```cmd
 copy .env.example .env
+notepad .env
+```
+
+Linux/macOS:
+
+```bash
+cp .env.example .env
+```
+
+Set your own `MINIO_ROOT_PASSWORD` (at least eight characters) and `POSTGRES_PASSWORD` in `.env`. Do not commit that file. The supplied example has empty password fields, so Compose intentionally refuses to start until they are filled.
+
+If reusing an existing PostgreSQL volume, use its existing credentials: changing `.env` does not reset database users or passwords.
+
+### 2. Build the Spark/Python image
+
+```bash
 docker compose --profile jobs build pipeline
+```
+
+The Dockerfile installs Python 3.11, Java 17, PySpark 3.5.5 and the application dependencies.
+
+### 3. Start the infrastructure
+
+```bash
 docker compose up -d minio postgres dashboard api
-docker compose run --rm pipeline
 docker compose ps
 ```
 
-La construction de l'image télécharge Java 17, PySpark et les dépendances Python. Le pipeline par défaut exécute Spark, entraîne le modèle, puis publie les données. Vous pouvez remplacer la dernière commande de traitement par :
+MinIO uses a pinned historical release tag by default. If your registry does not provide it, set `MINIO_IMAGE` in `.env` to an accessible, trusted compatible image or local tag. The exact registry availability was not retested in this pack.
 
-```bat
-docker compose run --rm pipeline python run_pipeline.py --transactions 100000 --engine spark --publish
+### 4. Execute the pipeline
+
+```bash
+docker compose run --rm pipeline
 ```
 
-Les résultats de la dernière exécution sont écrits dans le dossier local `data/`. Actualiser la page du dashboard après la fin du pipeline. La commande suivante permet de republier les résultats sans régénérer les données :
+This generates 100,000 clean transactions by default, trains/evaluates the detector, writes Gold output, creates the MinIO bucket if needed, and loads PostgreSQL tables and views. The pipeline container exits when finished; the infrastructure stays running.
 
-```bat
-docker compose run --rm pipeline python publish_data.py
+For a smaller demonstration:
+
+```bash
+docker compose run --rm pipeline python run_pipeline.py --transactions 10000 --engine spark --publish
 ```
 
-### D. Interfaces
+Wait for the final Gold message before refreshing the dashboards. Initial Spark startup can take some time; the native Hadoop library warning alone does not imply failure.
 
-| Service | Accès local |
+### 5. Open the services
+
+| Service | Local address |
 |---|---|
 | Streamlit | http://localhost:8501 |
-| Swagger / API | http://localhost:8000/docs |
-| MinIO Console | http://localhost:9001 |
-| PostgreSQL | localhost:5433, base fraudguard |
-| Jupyter (optionnel) | http://localhost:8888 |
+| FastAPI Swagger | http://localhost:8000/docs |
+| MinIO console | http://localhost:9001 |
+| MinIO S3 API | http://localhost:9000 |
+| PostgreSQL / Power BI | localhost:5433 |
+| Optional JupyterLab | http://localhost:8888 |
 
-Les identifiants locaux sont définis dans .env. Modifier les valeurs de démonstration avant tout usage partagé ; les caractères réservés d'une URL doivent être encodés dans le mot de passe PostgreSQL si vous modifiez l'URL. Les ports sont limités à localhost ; l'API et le dashboard ne sont pas authentifiés. Ne pas exposer ce projet sur Internet.
+MinIO console credentials are the `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` from `.env`.
 
-### E. Notebook Jupyter optionnel
+Optional notebook:
 
-```bat
+```bash
 docker compose --profile notebook up -d jupyter
 docker compose logs jupyter
 ```
 
-Copier l'URL avec le token affiché dans les logs, ouvrir le notebook dans le dossier notebooks. Le notebook appelle les mêmes fonctions que les scripts. Il ne publie pas vers MinIO/PostgreSQL par défaut.
+Use the token printed by Jupyter in the logs, and open `notebooks/01_pipeline_fraudguard.ipynb`.
 
-### F. Requêtes SQL
+### 6. Stop the services
 
-```bat
-docker compose exec postgres psql -U fraudguard -d fraudguard
-```
-
-Dans psql (adapter le nom d'utilisateur si modifié) :
-
-```sql
-SELECT * FROM v_kpi_canal;
-SELECT strategie, precision, recall, f1 FROM evaluation;
-SELECT * FROM v_alertes LIMIT 10;
-```
-
-Consulter aussi `sql/analyses.sql`.
-
-### G. Arrêter les services
-
-```bat
+```bash
 docker compose --profile notebook down
 ```
 
-Les volumes PostgreSQL et MinIO sont conservés. Ne pas ajouter `-v` sauf si vous souhaitez supprimer leurs données.
+Named volumes retain MinIO and PostgreSQL contents. Avoid `down -v` unless you intentionally want to delete those volumes.
 
-## 4. Méthodologie
+## Run without Docker
 
-### Bronze
+Use Python 3.11 or 3.12 in a virtual environment:
 
-Le générateur utilise une graine fixe (42). Il ajoute des doublons et des lignes invalides pour vérifier le nettoyage. La variable `fraude_reelle` contient le label injecté : 0 = normale ; 1 = fraude simulée. Le montant habituel, les transactions sur 10 minutes et le nouvel appareil sont des attributs **simulés**, non calculés à partir de l'historique d'une banque réelle. Les scénarios de fraude et les règles se recouvrent volontairement ; certaines opérations normales déclenchent une alerte.
+```bash
+python -m venv .venv
+```
 
-### Silver
+Activate it with `.venv\Scripts\activate` (Windows CMD) or `source .venv/bin/activate` (Linux/macOS), then:
 
-Conversion des types, contrôle des champs requis, montants positifs, cohérence des soldes, suppression des doublons exacts, exclusion des identifiants contradictoires. Spark et Pandas appliquent les mêmes contrôles métier. Le rapport `qualite.json` permet de vérifier les compteurs. Le fichier Bronze conserve les lignes rejetées.
+```bash
+python -m pip install -r requirements.txt
+python run_pipeline.py --engine pandas
+streamlit run dashboard.py
+```
 
-### Gold
+To start the API in another terminal:
 
-Quatre règles interprétables : montant inhabituel, solde négatif, activité rapide, nouvel appareil avec montant élevé. Le pays est disponible pour analyse descriptive mais ne détermine jamais le risque.
+```bash
+uvicorn api:app --host 127.0.0.1 --port 8000
+```
 
-Le ML apprend à partir de variables comportementales, sans utiliser le label, les identifiants ni le scénario comme prédicteurs. Le modèle HistGradientBoosting est entraîné sur environ 60 % des données les plus anciennes ; validation ~20 % pour choisir un seuil F1 ; test ~20 % les plus récentes, sans mélange temporel. Règles : alerte si une règle est déclenchée. ML : alerte si le score dépasse le seuil sélectionné. Hybride : ML OU au moins deux règles déclenchées. Un score de risque est la sortie du modèle multipliée par 100, pas une probabilité calibrée. Les motifs décrivent les règles et le déclenchement IA, pas une explication interne exhaustive du modèle.
+This lightweight mode does not publish to PostgreSQL/MinIO unless you configure and request publication separately. Use Docker for the full Power BI workflow.
 
-Les résultats Gold contiennent toutes les transactions (pas seulement les alertes), donc les taux peuvent être calculés correctement. Les prédictions train/validation servent au reporting de démonstration, mais **seul le test** mesure la généralisation.
+## REST API and SQL
 
-## 5. Résultats de l'exécution fournie
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/health` | API status and Gold data availability |
+| GET | `/kpis` | Latest summary and test metrics |
+| GET | `/alerts?limite=20&offset=0` | Paginated alerts, ordered by risk |
+| GET | `/alerts?niveau=CRITIQUE&canal=WEB` | Filter by severity/channel |
 
-Ces résultats viennent d'une exécution testée dans le mode Pandas, sur une simulation, pas d'une banque réelle. Ils peuvent varier légèrement selon les versions des bibliothèques. La comparaison F1 montre que l'hybride améliore le compromis par rapport aux règles seules ; le ML seul a un F1 légèrement supérieur dans cette exécution.
+Examples:
 
-| Mesure | Valeur |
-|---|---:|
-| Lignes Bronze | 100 700 |
-| Lignes invalides | 200 |
-| Doublons écartés | 500 |
-| Transactions Silver / Gold | 100 000 |
-| Alertes hybrides (ensemble du jeu) | 4 114 |
-| Taux d'alerte | 4,114 % |
+```bash
+curl http://localhost:8000/health
+curl http://localhost:8000/kpis
+curl "http://localhost:8000/alerts?niveau=CRITIQUE&limite=5"
+```
 
-| Test chronologique | Précision | Rappel | F1 | ROC-AUC |
-|---|---:|---:|---:|---:|
-| Règles | 39,0 % | 71,9 % | 50,5 % | 0,836 |
-| ML | 77,2 % | 57,6 % | 66,0 % | 0,950 |
-| Hybride | 72,7 % | 59,9 % | 65,7 % | 0,948 |
+The API is intentionally local and does not implement production authentication.
 
-`data/gold/evaluation.csv` et `resume.json` contiennent les valeurs exactes, la matrice de confusion et les tailles de partition. Un modèle est créé dans `data/models/` à chaque nouvel entraînement ; il n'est pas préchargé dans l'archive pour éviter les incompatibilités de versions de scikit-learn.
+Connect to PostgreSQL (default username shown; substitute your configured username if changed):
 
-## 6. Limites et évolutions
+```bash
+docker compose exec postgres psql -U fraudguard -d fraudguard
+```
 
-- Le mode léger et les tests unitaires ont été exécutés. Les conteneurs Spark/MinIO/PostgreSQL et l'interface Power BI Desktop doivent être validés sur votre machine, car leur environnement n'était pas disponible pour les exécuter ici.
-- Le modèle scikit-learn charge Silver en mémoire : adapté à la démonstration 100 000 transactions ; pour des dizaines de millions, utiliser des features et un modèle distribués (Spark MLlib) et partitionner les données.
-- MinIO conserve les exécutions ; PostgreSQL expose la dernière publication. Publication non atomique entre les deux systèmes.
-- Pas de Kafka/streaming ni d'Airflow à ce stade : ce sont des évolutions possibles pour traiter un flux et planifier les tâches. Une vraie mise en production exigerait aussi contrôle d'accès, gestion de secrets, audit et surveillance de dérive.
-- Les alertes nécessitent une vérification humaine. Les scores calculés sur une simulation ne garantissent aucune performance sur données bancaires réelles.
+```sql
+SELECT COUNT(*) FROM transactions;
+SELECT * FROM evaluation ORDER BY f1 DESC;
+SELECT * FROM v_kpi_canal;
+SELECT * FROM v_alertes ORDER BY score_risque DESC LIMIT 10;
+```
 
-## 7. Dépannage
+The `transactions` table contains the scored facts; `evaluation` contains held-out model metrics; `kpi_journaliers` contains daily aggregates. See [schema](sql/schema.sql) and [example queries](sql/analyses.sql).
 
-- Port occupé : fermer l'autre service, ou modifier le port de gauche dans docker-compose.yml (par exemple 8502:8501 avec le préfixe 127.0.0.1).
-- MinIO inaccessible : attendre le démarrage, vérifier `docker compose logs minio`, puis republier.
-- PostgreSQL inaccessible : vérifier `docker compose ps` et les identifiants .env ; les identifiants initiaux d'un volume déjà créé ne changent pas automatiquement.
-- Mémoire insuffisante : mode Pandas, petit volume (`--transactions 10000`) ou augmenter la RAM Docker.
-- Power BI Desktop : choisir le fichier CSV et vérifier les types/paramètres régionaux. Suivre le guide dédié.
+## Repository structure
 
+```text
+FraudGuard-BigData-AI/
+├── .github/workflows/tests.yml   # Automated test workflow
+├── .env.example                 # Configuration template, no secrets
+├── .gitignore
+├── .dockerignore
+├── Dockerfile
+├── docker-compose.yml
+├── requirements.txt
+├── requirements-docker.txt
+├── generate_data.py             # Bronze ingestion
+├── clean_data.py                # Silver ETL
+├── fraud_detection.py           # Gold scoring and evaluation
+├── publish_data.py              # MinIO + PostgreSQL
+├── run_pipeline.py              # Pipeline orchestration
+├── api.py                       # REST service
+├── dashboard.py                 # Streamlit app
+├── data/                        # Ignored generated data
+├── notebooks/                   # Reproducible exploration
+├── sql/                         # Warehouse schema and analysis
+├── powerbi/                     # Editable PBIP, DAX and themes
+├── docs/
+│   ├── screenshots/            # Four original Power BI captures
+│   └── results/                # Lightweight reference evidence
+├── tests/
+├── LICENSE
+└── README.md
+```
+
+Large generated datasets, model binaries, credentials and Power BI caches are intentionally excluded. Python source comments retain the original French language.
+
+## Testing and validation
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Testing includes chronological partition checks, valid balances, unique IDs, risk score bounds and confusion-matrix totals. The GitHub Actions workflow runs the CPU-based test suite on pushes and pull requests when the repository is published.
+
+See [validation notes](tests/validation.md) for checks completed and remaining platform-specific tests.
+
+## Limitations and roadmap
+
+- Batch execution only. Kafka and Airflow are potential future extensions, not included or required.
+- Spark runs locally; ML runs in scikit-learn on a single machine.
+- The synthetic dataset and injected fraud scenarios do not represent a real bank population.
+- Train/validation/test partitions are evaluated chronologically; the operational demonstration scores all transactions, including those used for training.
+- No production access control, TLS, audit system, monitoring or model-drift management. Local ports bind to loopback.
+- Future work could add streaming ingestion, scheduled orchestration, model registry and drift monitoring, richer fraud scenarios, and blinded real-data evaluation.
+
+## License
+
+The included [MIT License](LICENSE) is proposed for release. The project owner should confirm ownership, the copyright notice and the intended license before publishing. Third-party dependencies retain their respective licenses.

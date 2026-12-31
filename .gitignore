@@ -1,0 +1,43 @@
+# Local secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+secrets/
+
+# Generated datasets, scores, and models (keep directory placeholder)
+data/*
+!data/.gitkeep
+*.joblib
+*.pkl
+*.parquet
+
+# Python / Jupyter
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+*.egg-info/
+build/
+dist/
+
+# Power BI local state, caches, and binary exports
+**/.pbi/
+**/localSettings.json
+**/cache.abf
+*.pbix
+*.pbit
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+*.zip

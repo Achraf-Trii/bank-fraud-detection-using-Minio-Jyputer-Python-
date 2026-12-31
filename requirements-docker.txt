@@ -1,0 +1,5 @@
+# Dépendances supplémentaires du mode Big Data et notebooks.
+-r requirements.txt
+pyspark==3.5.5
+jupyterlab>=4.2,<5
+ipykernel>=6,<7

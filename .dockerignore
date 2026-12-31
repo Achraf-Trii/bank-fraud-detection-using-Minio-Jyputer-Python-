@@ -1,0 +1,13 @@
+data/
+.venv/
+.env
+**/__pycache__/
+tests/
+powerbi/
+.git/
+.env.*
+!.env.example
+docs/
+.github/
+*.zip
+*.pbix
